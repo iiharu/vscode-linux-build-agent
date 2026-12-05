@@ -118,6 +118,9 @@
  CT_CC_GCC_LIBSTDCXX_VERBOSE=m
  
  #
+@@ -615 +614 @@
+-# CT_CC_GCC_DISABLE_PCH is not set
++CT_CC_GCC_DISABLE_PCH=y
 @@ -639,7 +639,7 @@
  # Debug facilities
  #
