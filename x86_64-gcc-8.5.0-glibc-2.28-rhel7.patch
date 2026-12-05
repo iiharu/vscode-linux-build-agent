@@ -104,6 +104,9 @@
  # end of C-library
  
  #
+@@ -588 +588 @@
+-CT_CC_GCC_EXTRA_CONFIG_ARRAY=""
++CT_CC_GCC_EXTRA_CONFIG_ARRAY="--disable-libitm"
 @@ -593,7 +593,7 @@
  #
  # Optimisation features

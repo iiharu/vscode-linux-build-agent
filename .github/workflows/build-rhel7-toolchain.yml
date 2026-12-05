@@ -100,6 +100,7 @@ jobs:
           ! grep -Fqx 'CT_CC_GCC_USE_GRAPHITE=y' .config
           ! grep -Fqx 'CT_CC_GCC_LIBMPX=y' .config
           grep -Fqx 'CT_CC_GCC_DISABLE_PCH=y' .config
+          grep -Fqx 'CT_CC_GCC_EXTRA_CONFIG_ARRAY="--disable-libitm"' .config
           grep -Fqx 'CT_EXTRA_CFLAGS_FOR_HOST="-g0"' .config
           ! grep -Fqx 'CT_DEBUG_GDB=y' .config
           ! grep -Fqx 'CT_ISL_NEEDED=y' .config
