@@ -12,6 +12,8 @@
  # CT_ONLY_DOWNLOAD is not set
  # CT_USE_MIRROR is not set
  CT_VERIFY_DOWNLOAD_DIGEST=y
+@@ -98 +97,0 @@
+-CT_PARALLEL_JOBS=6
 @@ -114,13 +114,13 @@
  #
  # CT_LOG_ERROR is not set
