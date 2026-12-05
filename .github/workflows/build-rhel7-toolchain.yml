@@ -86,8 +86,8 @@ jobs:
           ! grep -Fqx 'CT_DEBUG_GDB=y' .config
           ! grep -Fqx 'CT_ISL_NEEDED=y' .config
           ! grep -Fqx 'CT_ZSTD_NEEDED=y' .config
-          grep -Fqx 'CT_LOG_INFO=y' .config
-          grep -Fqx 'CT_LOG_LEVEL_MAX="INFO"' .config
+          grep -Fqx 'CT_LOG_ALL=y' .config
+          grep -Fqx 'CT_LOG_LEVEL_MAX="ALL"' .config
           ! grep -Fqx 'CT_LOG_PROGRESS_BAR=y' .config
 
       - name: Build toolchain
