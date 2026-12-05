@@ -6,17 +6,21 @@ on:
 permissions:
   contents: read
 
+env:
+  PACKAGE: x86_64-linux-gnu-glibc-2.28-gcc-8.5.0-rhel7
+
 jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    outputs:
+      sysroot-artifact-id: ${{ steps.upload-sysroot.outputs.artifact-id }}
 
     env:
       CT_NG_VERSION: "1.26.0"
       CONFIG: x86_64-gcc-8.5.0-glibc-2.28.config
       CONFIG_PATCH: x86_64-gcc-8.5.0-glibc-2.28-rhel7.patch
       TUPLE: x86_64-linux-gnu
-      PACKAGE: x86_64-linux-gnu-glibc-2.28-gcc-8.5.0-rhel7
 
     steps:
       - name: Check out repository
@@ -117,6 +121,7 @@ jobs:
           tar -czf "${PACKAGE}.tar.gz" -C "${TUPLE}/${TUPLE}" sysroot
 
       - name: Upload sysroot
+        id: upload-sysroot
         uses: actions/upload-artifact@v7
         with:
           path: toolchain-dir/${{ env.PACKAGE }}.tar.gz
@@ -138,3 +143,57 @@ jobs:
           path: toolchain-dir/${{ env.TUPLE }}/build.log.bz2
           archive: false
           if-no-files-found: warn
+
+  release:
+    needs: build
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    concurrency:
+      group: rhel7-release-${{ github.ref }}
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Download sysroot
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.sysroot-artifact-id }}
+          path: release-assets
+
+      - name: Publish sysroot and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]{8}$ ]]; then
+            echo "Release tag must use vYYYYMMDD."
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "${GITHUB_SHA}" ]]; then
+            echo "Release tag ${RELEASE_TAG} no longer points to the built commit."
+            exit 1
+          fi
+
+          if draft="$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft')"; then
+            if [[ "${draft}" == true ]]; then
+              echo "A draft release already exists for ${RELEASE_TAG}."
+              exit 1
+            fi
+            echo "Release ${RELEASE_TAG} is already published."
+            exit 0
+          fi
+
+          archive="${PACKAGE}.tar.gz"
+          cd release-assets
+          sha256sum "${archive}" > SHASUMS256.txt
+          gh release create "${RELEASE_TAG}" "${archive}" SHASUMS256.txt \
+            --verify-tag --title "${RELEASE_TAG}" \
+            --notes "RHEL 7-compatible x86_64 sysroot with glibc 2.28 and GCC 8.5.0. Built from ${GITHUB_SHA}."
