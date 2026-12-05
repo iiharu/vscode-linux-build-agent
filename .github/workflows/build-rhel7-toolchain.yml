@@ -39,11 +39,19 @@ jobs:
             libncurses5-dev libtool libtool-bin make meson ninja-build \
             patch python3-dev rsync texinfo unzip wget xz-utils
 
+      - name: Cache crosstool-ng source archive
+        uses: actions/cache@v5
+        with:
+          path: crosstool-ng-${{ env.CT_NG_VERSION }}.tar.bz2
+          key: crosstool-ng-source-${{ env.CT_NG_VERSION }}-${{ env.CT_NG_SHA512 }}
+
       - name: Set up crosstool-ng
         run: |
           set -euo pipefail
-          wget --no-verbose \
-            "https://github.com/crosstool-ng/crosstool-ng/releases/download/crosstool-ng-${CT_NG_VERSION}/crosstool-ng-${CT_NG_VERSION}.tar.bz2"
+          if [[ ! -f "crosstool-ng-${CT_NG_VERSION}.tar.bz2" ]]; then
+            wget --no-verbose \
+              "https://github.com/crosstool-ng/crosstool-ng/releases/download/crosstool-ng-${CT_NG_VERSION}/crosstool-ng-${CT_NG_VERSION}.tar.bz2"
+          fi
           printf '%s  %s\n' "${CT_NG_SHA512}" "crosstool-ng-${CT_NG_VERSION}.tar.bz2" | sha512sum --check
           tar -xjf "crosstool-ng-${CT_NG_VERSION}.tar.bz2"
           cd "crosstool-ng-${CT_NG_VERSION}"
@@ -54,8 +62,16 @@ jobs:
       - name: Add crosstool-ng to PATH
         run: echo "${PWD}/.cache/crosstool-ng-${CT_NG_VERSION}/bin" >> "${GITHUB_PATH}"
 
-      - name: Create build directory
-        run: mkdir toolchain-dir
+      - name: Create build and download directories
+        run: mkdir -p toolchain-dir/downloads
+
+      - name: Cache toolchain source archives
+        uses: actions/cache@v5
+        with:
+          path: toolchain-dir/downloads
+          key: toolchain-sources-${{ env.CT_NG_VERSION }}-${{ env.CT_NG_SHA512 }}-${{ env.TUPLE }}-${{ hashFiles(env.CONFIG, env.CONFIG_PATCH) }}
+          restore-keys: |
+            toolchain-sources-${{ env.CT_NG_VERSION }}-${{ env.CT_NG_SHA512 }}-${{ env.TUPLE }}-
 
       - name: Derive RHEL 7 configuration
         run: |
