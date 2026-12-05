@@ -18,6 +18,7 @@ jobs:
 
     env:
       CT_NG_VERSION: "1.26.0"
+      CT_NG_SHA512: "537b81538786e358135e292d82849950afaa0b01880ad0445289d6211fc230e5a16c785fd402146669b4441998c1bd7a718ead49b112010b7c64fa89fcf12dc3"
       CONFIG: x86_64-gcc-8.5.0-glibc-2.28.config
       CONFIG_PATCH: x86_64-gcc-8.5.0-glibc-2.28-rhel7.patch
       TUPLE: x86_64-linux-gnu
@@ -39,7 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           wget --no-verbose \
-            "http://crosstool-ng.org/download/crosstool-ng/crosstool-ng-${CT_NG_VERSION}.tar.bz2"
+            "https://github.com/crosstool-ng/crosstool-ng/releases/download/crosstool-ng-${CT_NG_VERSION}/crosstool-ng-${CT_NG_VERSION}.tar.bz2"
+          printf '%s  %s\n' "${CT_NG_SHA512}" "crosstool-ng-${CT_NG_VERSION}.tar.bz2" | sha512sum --check
           tar -xjf "crosstool-ng-${CT_NG_VERSION}.tar.bz2"
           cd "crosstool-ng-${CT_NG_VERSION}"
           ./configure --quiet --prefix="${PWD}/../.cache/crosstool-ng-${CT_NG_VERSION}"
@@ -182,18 +184,7 @@ jobs:
             exit 1
           fi
 
-          if draft="$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft')"; then
-            if [[ "${draft}" == true ]]; then
-              echo "A draft release already exists for ${RELEASE_TAG}."
-              exit 1
-            fi
-            echo "Release ${RELEASE_TAG} is already published."
-            exit 0
-          fi
-
-          archive="${PACKAGE}.tar.gz"
           cd release-assets
-          sha256sum "${archive}" > SHASUMS256.txt
-          gh release create "${RELEASE_TAG}" "${archive}" SHASUMS256.txt \
-            --verify-tag --title "${RELEASE_TAG}" \
-            --notes "RHEL 7-compatible x86_64 sysroot with glibc 2.28 and GCC 8.5.0. Built from ${GITHUB_SHA}."
+          sha256sum "${PACKAGE}.tar.gz" > SHASUMS256.txt
+          gh release create "${RELEASE_TAG}" "${PACKAGE}.tar.gz" SHASUMS256.txt \
+            --verify-tag --title "${RELEASE_TAG}"
