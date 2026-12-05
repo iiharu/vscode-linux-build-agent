@@ -6,17 +6,22 @@ on:
 permissions:
   contents: read
 
+env:
+  PACKAGE: x86_64-linux-gnu-glibc-2.28-gcc-8.5.0-rhel7
+
 jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    outputs:
+      sysroot-artifact-id: ${{ steps.upload-sysroot.outputs.artifact-id }}
 
     env:
       CT_NG_VERSION: "1.26.0"
+      CT_NG_SHA512: "537b81538786e358135e292d82849950afaa0b01880ad0445289d6211fc230e5a16c785fd402146669b4441998c1bd7a718ead49b112010b7c64fa89fcf12dc3"
       CONFIG: x86_64-gcc-8.5.0-glibc-2.28.config
       CONFIG_PATCH: x86_64-gcc-8.5.0-glibc-2.28-rhel7.patch
       TUPLE: x86_64-linux-gnu
-      PACKAGE: x86_64-linux-gnu-glibc-2.28-gcc-8.5.0-rhel7
 
     steps:
       - name: Check out repository
@@ -35,7 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           wget --no-verbose \
-            "http://crosstool-ng.org/download/crosstool-ng/crosstool-ng-${CT_NG_VERSION}.tar.bz2"
+            "https://github.com/crosstool-ng/crosstool-ng/releases/download/crosstool-ng-${CT_NG_VERSION}/crosstool-ng-${CT_NG_VERSION}.tar.bz2"
+          printf '%s  %s\n' "${CT_NG_SHA512}" "crosstool-ng-${CT_NG_VERSION}.tar.bz2" | sha512sum --check
           tar -xjf "crosstool-ng-${CT_NG_VERSION}.tar.bz2"
           cd "crosstool-ng-${CT_NG_VERSION}"
           ./configure --quiet --prefix="${PWD}/../.cache/crosstool-ng-${CT_NG_VERSION}"
@@ -117,6 +123,7 @@ jobs:
           tar -czf "${PACKAGE}.tar.gz" -C "${TUPLE}/${TUPLE}" sysroot
 
       - name: Upload sysroot
+        id: upload-sysroot
         uses: actions/upload-artifact@v7
         with:
           path: toolchain-dir/${{ env.PACKAGE }}.tar.gz
@@ -138,3 +145,51 @@ jobs:
           path: toolchain-dir/${{ env.TUPLE }}/build.log.bz2
           archive: false
           if-no-files-found: warn
+
+  release:
+    needs: build
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    concurrency:
+      group: rhel7-release-${{ github.ref }}
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Verify release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]{8}$ ]]; then
+            echo "Release tag must use vYYYYMMDD."
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "${GITHUB_SHA}" ]]; then
+            echo "Release tag ${RELEASE_TAG} no longer points to the built commit."
+            exit 1
+          fi
+
+      - name: Download sysroot
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.sysroot-artifact-id }}
+          path: release-assets
+
+      - name: Publish sysroot and checksum
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha256sum "${PACKAGE}.tar.gz" > SHASUMS256.txt
+          gh release create "${RELEASE_TAG}" "${PACKAGE}.tar.gz" SHASUMS256.txt \
+            --verify-tag --title "${RELEASE_TAG}"
