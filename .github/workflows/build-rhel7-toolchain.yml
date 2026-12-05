@@ -2,9 +2,6 @@ name: Build RHEL 7-compatible GNU toolchain
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - try-workflow-improve
 
 permissions:
   contents: read
