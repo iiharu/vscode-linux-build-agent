@@ -162,16 +162,8 @@ jobs:
           ref: ${{ github.ref }}
           persist-credentials: false
 
-      - name: Download sysroot
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ needs.build.outputs.sysroot-artifact-id }}
-          path: release-assets
-
-      - name: Publish sysroot and checksum
+      - name: Verify release tag
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -184,7 +176,20 @@ jobs:
             exit 1
           fi
 
-          cd release-assets
+      - name: Download sysroot
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.sysroot-artifact-id }}
+          path: release-assets
+
+      - name: Publish sysroot and checksum
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
           sha256sum "${PACKAGE}.tar.gz" > SHASUMS256.txt
           gh release create "${RELEASE_TAG}" "${PACKAGE}.tar.gz" SHASUMS256.txt \
             --verify-tag --title "${RELEASE_TAG}"
