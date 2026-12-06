@@ -12,8 +12,13 @@
  # CT_ONLY_DOWNLOAD is not set
  # CT_USE_MIRROR is not set
  CT_VERIFY_DOWNLOAD_DIGEST=y
-@@ -114,13 +114,13 @@
- #
+@@ -98 +98 @@
+-CT_PARALLEL_JOBS=6
++CT_PARALLEL_JOBS=4
+@@ -104 +104 @@
+-CT_EXTRA_CFLAGS_FOR_HOST=""
++CT_EXTRA_CFLAGS_FOR_HOST="-O1 -g0"
+@@ -115,12 +115,12 @@
  # CT_LOG_ERROR is not set
  # CT_LOG_WARN is not set
 -# CT_LOG_INFO is not set
@@ -99,6 +104,9 @@
  # end of C-library
  
  #
+@@ -588 +588 @@
+-CT_CC_GCC_EXTRA_CONFIG_ARRAY=""
++CT_CC_GCC_EXTRA_CONFIG_ARRAY="--disable-libitm"
 @@ -593,7 +593,7 @@
  #
  # Optimisation features
@@ -117,6 +125,9 @@
  CT_CC_GCC_LIBSTDCXX_VERBOSE=m
  
  #
+@@ -615 +615 @@
+-# CT_CC_GCC_DISABLE_PCH is not set
++CT_CC_GCC_DISABLE_PCH=y
 @@ -639,7 +639,7 @@
  # Debug facilities
  #
