@@ -14,13 +14,8 @@ env:
 
 jobs:
   build:
-    name: ${{ github.event_name == 'push' && format('benchmark ({0})', matrix.parallel_jobs_order) || 'build' }}
     runs-on: ubuntu-22.04
-    timeout-minutes: ${{ github.event_name == 'push' && 90 || 60 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        parallel_jobs_order: ${{ fromJSON(github.event_name == 'push' && '["-j4 -j5", "-j5 -j4"]' || '[""]') }}
+    timeout-minutes: 60
     outputs:
       sysroot-artifact-id: ${{ steps.upload-sysroot.outputs.artifact-id }}
 
@@ -30,7 +25,6 @@ jobs:
       CONFIG: x86_64-gcc-8.5.0-glibc-2.28.config
       CONFIG_PATCH: x86_64-gcc-8.5.0-glibc-2.28-rhel7.patch
       TUPLE: x86_64-linux-gnu
-      PARALLEL_JOBS_ORDER: ${{ matrix.parallel_jobs_order }}
 
     steps:
       - name: Check out repository
@@ -111,101 +105,46 @@ jobs:
           ! grep -Fqx 'CT_DEBUG_GDB=y' .config
           ! grep -Fqx 'CT_ISL_NEEDED=y' .config
           ! grep -Fqx 'CT_ZSTD_NEEDED=y' .config
-          grep -Fqx 'CT_LOG_ALL=y' .config
-          grep -Fqx 'CT_LOG_LEVEL_MAX="ALL"' .config
+          grep -Fqx 'CT_LOG_INFO=y' .config
+          grep -Fqx 'CT_LOG_LEVEL_MAX="INFO"' .config
           ! grep -Fqx 'CT_LOG_PROGRESS_BAR=y' .config
 
       - name: Build toolchain
-        if: github.event_name != 'push'
         working-directory: toolchain-dir
         run: |
           set -euo pipefail
           ct-ng build
 
-      - name: Prepare benchmark sources
-        if: github.event_name == 'push'
-        working-directory: toolchain-dir
-        run: |
-          set -euo pipefail
-          lscpu
-          ct-ng source
-
-      - name: Benchmark toolchain builds
-        if: github.event_name == 'push'
-        working-directory: toolchain-dir
-        run: |
-          set -euo pipefail
-          read -r -a job_flags <<< "${PARALLEL_JOBS_ORDER}"
-          printf '| Parallel jobs | Build time (seconds) | Status |\n| --- | ---: | --- |\n' >> "${GITHUB_STEP_SUMMARY}"
-          benchmark_status=0
-          for job_flag in "${job_flags[@]}"; do
-            parallel_jobs=${job_flag#-j}
-            build_dir="benchmark-j${parallel_jobs}"
-            mkdir "${build_dir}"
-            ln -s ../downloads "${build_dir}/downloads"
-            sed "s/^CT_PARALLEL_JOBS=4$/CT_PARALLEL_JOBS=${parallel_jobs}/" .config > "${build_dir}/.config"
-            grep -Fqx "CT_PARALLEL_JOBS=${parallel_jobs}" "${build_dir}/.config"
-
-            echo "::group::Build toolchain (${job_flag})"
-            started=${SECONDS}
-            status=0
-            (cd "${build_dir}" && ct-ng build) || status=$?
-            elapsed=$((SECONDS - started))
-            echo "::endgroup::"
-            printf '| `%s` | %s | %s |\n' "${job_flag}" "${elapsed}" "${status}" >> "${GITHUB_STEP_SUMMARY}"
-            if (( status != 0 )); then
-              benchmark_status=${status}
-            fi
-            # Free the compiler objects and extracted sources before the next trial.
-            rm -rf -- "${build_dir}/.build"
-          done
-          exit "${benchmark_status}"
-
       - name: Verify glibc minimum kernel
         working-directory: toolchain-dir
         run: |
           set -euo pipefail
-          if [[ -n "${PARALLEL_JOBS_ORDER}" ]]; then
-            for build_dir in benchmark-j*; do
-              bzgrep -F -- '--enable-kernel=2.6.32' "${build_dir}/${TUPLE}/build.log.bz2"
-            done
-          else
-            bzgrep -F -- '--enable-kernel=2.6.32' "${TUPLE}/build.log.bz2"
-          fi
+          bzgrep -F -- '--enable-kernel=2.6.32' "${TUPLE}/build.log.bz2"
 
       - name: Verify runtime sysroot
-        working-directory: toolchain-dir
         run: |
           set -euo pipefail
-          build_dirs=(.)
-          if [[ -n "${PARALLEL_JOBS_ORDER}" ]]; then
-            build_dirs=(benchmark-j*)
-          fi
+          sysroot="${PWD}/toolchain-dir/${TUPLE}/${TUPLE}/sysroot"
 
-          for build_dir in "${build_dirs[@]}"; do
-            sysroot="${build_dir}/${TUPLE}/${TUPLE}/sysroot"
-            test -x "${sysroot}/lib64/ld-linux-x86-64.so.2"
-            test -e "${sysroot}/lib64/libc.so.6"
+          test -x "${sysroot}/lib64/ld-linux-x86-64.so.2"
+          test -e "${sysroot}/lib64/libc.so.6"
 
-            libstdcxx="$(find "${sysroot}" \( -type f -o -type l \) -name 'libstdc++.so.6' -print -quit)"
-            libgcc="$(find "${sysroot}" \( -type f -o -type l \) -name 'libgcc_s.so.1' -print -quit)"
+          libstdcxx="$(find "${sysroot}" \( -type f -o -type l \) -name 'libstdc++.so.6' -print -quit)"
+          libgcc="$(find "${sysroot}" \( -type f -o -type l \) -name 'libgcc_s.so.1' -print -quit)"
 
-            test -n "${libstdcxx}"
-            test -n "${libgcc}"
+          test -n "${libstdcxx}"
+          test -n "${libgcc}"
 
-            strings "${sysroot}/lib64/libc.so.6" | grep -Fx 'GLIBC_2.28' >/dev/null
-            strings "${libstdcxx}" | grep -Fx 'GLIBCXX_3.4.25' >/dev/null
-          done
+          strings "${sysroot}/lib64/libc.so.6" | grep -Fqx 'GLIBC_2.28'
+          strings "${libstdcxx}" | grep -Fqx 'GLIBCXX_3.4.25'
 
       - name: Create sysroot archive
-        if: github.event_name != 'push'
         working-directory: toolchain-dir
         run: |
           set -euo pipefail
           tar -czf "${PACKAGE}.tar.gz" -C "${TUPLE}/${TUPLE}" sysroot
 
       - name: Upload sysroot
-        if: github.event_name != 'push'
         id: upload-sysroot
         uses: actions/upload-artifact@v7
         with:
@@ -214,7 +153,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload generated configuration
-        if: always() && github.event_name != 'push'
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
           path: rhel7-toolchain.config
@@ -222,23 +161,11 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload build log
-        if: always() && github.event_name != 'push'
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
           path: toolchain-dir/${{ env.TUPLE }}/build.log.bz2
           archive: false
-          if-no-files-found: warn
-
-      - name: Upload benchmark logs
-        if: always() && github.event_name == 'push'
-        uses: actions/upload-artifact@v7
-        with:
-          name: benchmark (${{ matrix.parallel_jobs_order }})
-          path: |
-            toolchain-dir/benchmark-j*/.config
-            toolchain-dir/benchmark-j*/build.log
-            toolchain-dir/benchmark-j*/${{ env.TUPLE }}/build.log.bz2
-          include-hidden-files: true
           if-no-files-found: warn
 
   release:
