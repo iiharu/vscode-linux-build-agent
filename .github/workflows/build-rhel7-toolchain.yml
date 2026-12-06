@@ -14,13 +14,13 @@ env:
 
 jobs:
   build:
-    name: ${{ github.event_name == 'push' && format('benchmark ({0})', matrix.host_opt_order) || 'build' }}
+    name: ${{ github.event_name == 'push' && format('benchmark ({0})', matrix.parallel_jobs_order) || 'build' }}
     runs-on: ubuntu-22.04
     timeout-minutes: ${{ github.event_name == 'push' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
-        host_opt_order: ${{ fromJSON(github.event_name == 'push' && '["-O0 -O1 -O2", "-O1 -O2 -O0", "-O2 -O0 -O1"]' || '[""]') }}
+        parallel_jobs_order: ${{ fromJSON(github.event_name == 'push' && '["-j4 -j5", "-j5 -j4"]' || '[""]') }}
     outputs:
       sysroot-artifact-id: ${{ steps.upload-sysroot.outputs.artifact-id }}
 
@@ -30,7 +30,7 @@ jobs:
       CONFIG: x86_64-gcc-8.5.0-glibc-2.28.config
       CONFIG_PATCH: x86_64-gcc-8.5.0-glibc-2.28-rhel7.patch
       TUPLE: x86_64-linux-gnu
-      HOST_OPT_ORDER: ${{ matrix.host_opt_order }}
+      PARALLEL_JOBS_ORDER: ${{ matrix.parallel_jobs_order }}
 
     steps:
       - name: Check out repository
@@ -135,23 +135,24 @@ jobs:
         working-directory: toolchain-dir
         run: |
           set -euo pipefail
-          read -r -a host_opts <<< "${HOST_OPT_ORDER}"
-          printf '| Host optimization | Build time (seconds) | Status |\n| --- | ---: | --- |\n' >> "${GITHUB_STEP_SUMMARY}"
+          read -r -a job_flags <<< "${PARALLEL_JOBS_ORDER}"
+          printf '| Parallel jobs | Build time (seconds) | Status |\n| --- | ---: | --- |\n' >> "${GITHUB_STEP_SUMMARY}"
           benchmark_status=0
-          for host_opt in "${host_opts[@]}"; do
-            build_dir="benchmark${host_opt}"
+          for job_flag in "${job_flags[@]}"; do
+            parallel_jobs=${job_flag#-j}
+            build_dir="benchmark-j${parallel_jobs}"
             mkdir "${build_dir}"
             ln -s ../downloads "${build_dir}/downloads"
-            sed "s/^CT_EXTRA_CFLAGS_FOR_HOST=\"-O1 -g0\"$/CT_EXTRA_CFLAGS_FOR_HOST=\"${host_opt} -g0\"/" .config > "${build_dir}/.config"
-            grep -Fqx "CT_EXTRA_CFLAGS_FOR_HOST=\"${host_opt} -g0\"" "${build_dir}/.config"
+            sed "s/^CT_PARALLEL_JOBS=4$/CT_PARALLEL_JOBS=${parallel_jobs}/" .config > "${build_dir}/.config"
+            grep -Fqx "CT_PARALLEL_JOBS=${parallel_jobs}" "${build_dir}/.config"
 
-            echo "::group::Build toolchain (${host_opt})"
+            echo "::group::Build toolchain (${job_flag})"
             started=${SECONDS}
             status=0
             (cd "${build_dir}" && ct-ng build) || status=$?
             elapsed=$((SECONDS - started))
             echo "::endgroup::"
-            printf '| `%s` | %s | %s |\n' "${host_opt}" "${elapsed}" "${status}" >> "${GITHUB_STEP_SUMMARY}"
+            printf '| `%s` | %s | %s |\n' "${job_flag}" "${elapsed}" "${status}" >> "${GITHUB_STEP_SUMMARY}"
             if (( status != 0 )); then
               benchmark_status=${status}
             fi
@@ -164,8 +165,8 @@ jobs:
         working-directory: toolchain-dir
         run: |
           set -euo pipefail
-          if [[ -n "${HOST_OPT_ORDER}" ]]; then
-            for build_dir in benchmark-O*; do
+          if [[ -n "${PARALLEL_JOBS_ORDER}" ]]; then
+            for build_dir in benchmark-j*; do
               bzgrep -F -- '--enable-kernel=2.6.32' "${build_dir}/${TUPLE}/build.log.bz2"
             done
           else
@@ -177,8 +178,8 @@ jobs:
         run: |
           set -euo pipefail
           build_dirs=(.)
-          if [[ -n "${HOST_OPT_ORDER}" ]]; then
-            build_dirs=(benchmark-O*)
+          if [[ -n "${PARALLEL_JOBS_ORDER}" ]]; then
+            build_dirs=(benchmark-j*)
           fi
 
           for build_dir in "${build_dirs[@]}"; do
@@ -232,11 +233,11 @@ jobs:
         if: always() && github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
-          name: benchmark (${{ matrix.host_opt_order }})
+          name: benchmark (${{ matrix.parallel_jobs_order }})
           path: |
-            toolchain-dir/benchmark-O*/.config
-            toolchain-dir/benchmark-O*/build.log
-            toolchain-dir/benchmark-O*/${{ env.TUPLE }}/build.log.bz2
+            toolchain-dir/benchmark-j*/.config
+            toolchain-dir/benchmark-j*/build.log
+            toolchain-dir/benchmark-j*/${{ env.TUPLE }}/build.log.bz2
           include-hidden-files: true
           if-no-files-found: warn
 
