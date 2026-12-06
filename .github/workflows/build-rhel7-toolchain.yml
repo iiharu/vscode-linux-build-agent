@@ -25,6 +25,8 @@ jobs:
       CONFIG: x86_64-gcc-8.5.0-glibc-2.28.config
       CONFIG_PATCH: x86_64-gcc-8.5.0-glibc-2.28-rhel7.patch
       TUPLE: x86_64-linux-gnu
+      PATCHELF_RPM: patchelf-0.12-1.el7.x86_64.rpm
+      PATCHELF_SHA256: c16a69647d483c4c112c1554c30ca797c9f3f9d0b8dd4a983f27bc879016b26c
 
     steps:
       - name: Check out repository
@@ -129,14 +131,57 @@ jobs:
           test -x "${sysroot}/lib64/ld-linux-x86-64.so.2"
           test -e "${sysroot}/lib64/libc.so.6"
 
-          libstdcxx="$(find "${sysroot}" \( -type f -o -type l \) -name 'libstdc++.so.6' -print -quit)"
-          libgcc="$(find "${sysroot}" \( -type f -o -type l \) -name 'libgcc_s.so.1' -print -quit)"
-
-          test -n "${libstdcxx}"
-          test -n "${libgcc}"
+          test -e "${sysroot}/lib64/libstdc++.so.6"
+          test -e "${sysroot}/lib64/libgcc_s.so.1"
 
           strings "${sysroot}/lib64/libc.so.6" | grep -Fqx 'GLIBC_2.28'
-          strings "${libstdcxx}" | grep -Fqx 'GLIBCXX_3.4.25'
+          strings "${sysroot}/lib64/libstdc++.so.6" | grep -Fqx 'GLIBCXX_3.4.25'
+
+      - name: Cache EPEL 7 patchelf RPM
+        uses: actions/cache@v5
+        with:
+          path: .cache/epel/${{ env.PATCHELF_RPM }}
+          key: epel7-${{ env.PATCHELF_RPM }}-${{ env.PATCHELF_SHA256 }}
+
+      - name: Verify VS Code Server launcher
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sysroot="${PWD}/toolchain-dir/${TUPLE}/${TUPLE}/sysroot"
+          patchelf_rpm="${PWD}/.cache/epel/$PATCHELF_RPM"
+          workdir="$(mktemp -d "${RUNNER_TEMP}/vscode-server.XXXXXX")"
+
+          cd "$workdir"
+          mkdir server
+          curl -fsSL --retry 2 --max-time 90 -o server.tar.gz \
+            https://update.code.visualstudio.com/latest/server-linux-x64/stable
+          tar -xzf server.tar.gz -C server --strip-components=1
+          vscode_commit="$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' server/product.json)"
+          printf 'VS Code Server Stable commit `%s`\n' "$vscode_commit" >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ ! -f "$patchelf_rpm" ]]; then
+            mkdir -p "$(dirname "$patchelf_rpm")"
+            curl -fsSL --retry 2 --max-time 30 -o "$patchelf_rpm" \
+              "https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/p/$PATCHELF_RPM"
+          fi
+          printf '%s  %s\n' "$PATCHELF_SHA256" "$patchelf_rpm" | sha256sum --check
+
+          node_version="$(docker run --rm --network none \
+            --mount "type=bind,src=${sysroot},dst=/sysroot,readonly" \
+            --mount "type=bind,src=${workdir}/server,dst=/server" \
+            --mount "type=bind,src=${patchelf_rpm},dst=/tmp/patchelf.rpm,readonly" \
+            --env VSCODE_SERVER_CUSTOM_GLIBC_LINKER=/sysroot/lib64/ld-linux-x86-64.so.2 \
+            --env VSCODE_SERVER_CUSTOM_GLIBC_PATH=/sysroot/lib64 \
+            --env VSCODE_SERVER_PATCHELF_PATH=/usr/bin/patchelf \
+            docker.io/library/centos:7 /bin/bash -ec '
+              rpm -i /tmp/patchelf.rpm >&2
+              patchelf --version >&2
+              /server/bin/code-server --version >&2
+              [[ "$(patchelf --print-interpreter /server/node)" == "$VSCODE_SERVER_CUSTOM_GLIBC_LINKER" ]]
+              [[ "$(patchelf --print-rpath /server/node)" == "$VSCODE_SERVER_CUSTOM_GLIBC_PATH" ]]
+              /server/node --version
+            ')"
+          printf 'Bundled Node.js `%s`\n' "$node_version" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Create sysroot archive
         working-directory: toolchain-dir
