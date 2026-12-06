@@ -2,6 +2,9 @@ name: Build RHEL 7-compatible GNU toolchain
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - try-workflow-improve
 
 permissions:
   contents: read
@@ -11,8 +14,13 @@ env:
 
 jobs:
   build:
+    name: ${{ github.event_name == 'push' && format('build ({0})', matrix.host_opt) || 'build' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        host_opt: ${{ fromJSON(github.event_name == 'push' && '["-O0", "-O1", "-O2"]' || '["-O1"]') }}
     outputs:
       sysroot-artifact-id: ${{ steps.upload-sysroot.outputs.artifact-id }}
 
@@ -22,6 +30,7 @@ jobs:
       CONFIG: x86_64-gcc-8.5.0-glibc-2.28.config
       CONFIG_PATCH: x86_64-gcc-8.5.0-glibc-2.28-rhel7.patch
       TUPLE: x86_64-linux-gnu
+      HOST_OPT: ${{ matrix.host_opt }}
 
     steps:
       - name: Check out repository
@@ -77,6 +86,7 @@ jobs:
           cd toolchain-dir
 
           patch --batch --forward --fuzz=0 .config < "../${CONFIG_PATCH}"
+          sed -i "s/^CT_EXTRA_CFLAGS_FOR_HOST=\"-O1 -g0\"$/CT_EXTRA_CFLAGS_FOR_HOST=\"${HOST_OPT} -g0\"/" .config
 
           ct-ng olddefconfig
 
@@ -98,7 +108,7 @@ jobs:
           ! grep -Fqx 'CT_CC_GCC_LIBMPX=y' .config
           grep -Fqx 'CT_CC_GCC_DISABLE_PCH=y' .config
           grep -Fqx 'CT_CC_GCC_EXTRA_CONFIG_ARRAY="--disable-libitm"' .config
-          grep -Fqx 'CT_EXTRA_CFLAGS_FOR_HOST="-O1 -g0"' .config
+          grep -Fqx "CT_EXTRA_CFLAGS_FOR_HOST=\"${HOST_OPT} -g0\"" .config
           ! grep -Fqx 'CT_DEBUG_GDB=y' .config
           ! grep -Fqx 'CT_ISL_NEEDED=y' .config
           ! grep -Fqx 'CT_ZSTD_NEEDED=y' .config
@@ -145,24 +155,27 @@ jobs:
         id: upload-sysroot
         uses: actions/upload-artifact@v7
         with:
+          name: sysroot${{ matrix.host_opt }}
           path: toolchain-dir/${{ env.PACKAGE }}.tar.gz
-          archive: false
+          archive: ${{ github.event_name == 'push' }}
           if-no-files-found: error
 
       - name: Upload generated configuration
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
+          name: config${{ matrix.host_opt }}
           path: rhel7-toolchain.config
-          archive: false
+          archive: ${{ github.event_name == 'push' }}
           if-no-files-found: warn
 
       - name: Upload build log
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
+          name: build-log${{ matrix.host_opt }}
           path: toolchain-dir/${{ env.TUPLE }}/build.log.bz2
-          archive: false
+          archive: ${{ github.event_name == 'push' }}
           if-no-files-found: warn
 
   release:
